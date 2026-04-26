@@ -113,3 +113,71 @@ idf.py --version    # → ESP-IDF v5.0.9
 **Artifacts.** `reference/unit_tests/build/` (gitignored), no source changes.
 
 **Next.** Close this session. New chat → Phase 1 (bug review).
+
+---
+
+## 2026-04-26 — Phase 0.6 — Pin v5.0.9 as default, sideline v6.1
+
+**What.** Made ESP-IDF v5.0.9 the default for every new shell on this Mac, so
+no manual `unset IDF_*` is required between sessions. v6.1 files at
+`~/git/espressif/esp-idf` are kept on disk but cosmetically deregistered from
+`~/.espressif/idf-env.json`. Concretely:
+
+1. Backed up `~/.zshrc` → `~/.zshrc.bak` and appended a sentinel-guarded block
+   (`# >>> esp-idf v5.0.9 (challenge-inne) >>>` … `# <<< esp-idf v5.0.9 <<<`)
+   that:
+   - strips any inherited `*/git/espressif/esp-idf(/|$)` and
+     `*/.espressif/(tools|python_env)` PATH entries (defends against stale
+     v6.1 paths leaked into the GUI session by VS Code's parent process),
+   - unsets `IDF_PATH`, `IDF_PYTHON_ENV_PATH`, `IDF_TOOLS_*`, `OPENOCD_SCRIPTS`,
+     `ESP_IDF_VERSION`, `ESP_ROM_ELF_DIR`, `IDF_TOOLS_INSTALL_CMD`,
+   - **pins** `IDF_PYTHON_ENV_PATH` to
+     `~/.espressif/python_env/idf5.0_py3.9_env` (the venv `install.sh` actually
+     created — `export.sh` would otherwise look for `idf5.0_py3.14_env` matching
+     the homebrew python in `$PATH`),
+   - sources `~/git/espressif/esp-idf-v5.0.9/export.sh`.
+2. Backed up `~/.espressif/idf-env.json` and removed its v6.1 entry. Tools and
+   files on disk are untouched.
+
+**Why.** The earlier "minimal" zshrc block worked for fully fresh shells, but
+VS Code's terminal inherits the parent process environment, which still
+contained v6.1 PATH entries from the original interactive shell that launched
+VS Code. Stripping them in-shell makes the activation deterministic regardless
+of what leaked in. Pinning the venv path avoids the
+`idf5.0_py3.14_env/bin/python doesn't exist` error.
+
+**Verification.**
+
+```text
+$ zsh -i -c 'echo $IDF_PATH; echo $IDF_PYTHON_ENV_PATH; idf.py --version'
+/Users/facosta/git/espressif/esp-idf-v5.0.9
+/Users/facosta/.espressif/python_env/idf5.0_py3.9_env
+ESP-IDF v5.0.9
+```
+
+No `idf6.1` or stray `esp-idf` (without the `-v5.0.9` suffix) entries remain
+in `$PATH`. After a `source ~/.zshrc` in the running terminal the same is true.
+
+**Key learnings.**
+
+- **`source` inside a pipeline runs in a subshell** — env changes vanish.
+  Ran into this twice today (with `export.sh | tail` and again with
+  `source ~/.zshrc | tail`). Use redirection (`>/dev/null 2>&1`) or
+  unredirected `source` instead.
+- VS Code (and other GUI launchers) capture the env of whichever shell
+  launched them. Stale dev tool paths persist across reboots until the GUI
+  app itself is relaunched from a clean shell. Defensive PATH stripping in
+  the shell rc is more reliable than chasing leaks.
+- ESP-IDF's `install.sh` names its venv after the active python's minor
+  version (`idf5.0_py3.X_env`). When PATH advertises a different python on
+  the next shell start, `export.sh` looks for the wrong venv. Pinning
+  `IDF_PYTHON_ENV_PATH` is the cleanest fix; alternatively, reinstall under
+  the desired python.
+- `~/.espressif/idf-env.json` is just a registry; deleting an entry is a
+  cosmetic uninstall — files on disk still work if you source their
+  `export.sh` manually.
+
+**Artifacts.** `~/.zshrc` (block appended), `~/.zshrc.bak`,
+`~/.espressif/idf-env.json` (v6.1 entry removed), `~/.espressif/idf-env.json.bak`.
+
+**Next.** Close this session. New chat → Phase 1 (bug review).
