@@ -1,0 +1,5 @@
+# Required sdkconfig defaults for unit test builds.
+CONFIG_UNITY_ENABLE_IDF_TEST_RUNNER=n
+
+CONFIG_FREERTOS_MAX_TASK_NAME_LEN=16
+CONFIG_FREERTOS_HZ=100
