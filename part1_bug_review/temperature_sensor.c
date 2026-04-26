@@ -20,7 +20,12 @@
 
 #define DEBOUNCE_TIME_MS			30
 
-char TAG[] = "temp_sensor";
+/* fix(E1): TAG must be file-static, const, and a pointer to a const string
+ * literal. The previous `char TAG[] = "..."` had external linkage (collides
+ * across TUs), put the bytes in writable .data, and violated the project
+ * convention `static const char *TAG = "..."` (see coding_rules and
+ * reference/door_sensor.c). */
+static const char *TAG = "temp_sensor";
 
 static TaskHandle_t s_pTaskHandler = NULL;
 static SemaphoreHandle_t s_pSemaphoreHandle = NULL;
