@@ -87,9 +87,12 @@ For every step below we will:
 
 - [x] **0.1** Initialize git repo (`main` branch).
 - [x] **0.2** Add `.gitignore` (build artifacts, `sdkconfig`, `.DS_Store`, coverage).
-- [ ] **0.3** Create `PLAN.md` (this file) and empty `JOURNAL.md`.
-- [ ] **0.4** First commit: baseline + plan.
-- [ ] **0.5** Verify ESP-IDF environment: `idf.py --version`, confirm Linux preview target works by building `reference/unit_tests` and running the resulting `unit_tests.elf`. Captures a known-good baseline before we touch anything.
+- [x] **0.3** Create `PLAN.md` (this file) and empty `JOURNAL.md`.
+- [x] **0.4** First commit: baseline + plan.
+- [x] **0.5** Verify ESP-IDF environment. Installed v5.0.9 (v6.1 was already
+  present but its `driver` component layout is incompatible with the
+  challenge's mock CMakeLists). Reference unit tests build and run:
+  9/9 PASS on Linux preview target.
 
 ### Phase 1 — Bug Review (Part 1)
 
