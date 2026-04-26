@@ -20,11 +20,13 @@
 
 #define DEBOUNCE_TIME_MS			30
 
-/* fix(E1): TAG must be file-static, const, and a pointer to a const string
+/*
+ * fix(E1): TAG must be file-static, const, and a pointer to a const string
  * literal. The previous `char TAG[] = "..."` had external linkage (collides
  * across TUs), put the bytes in writable .data, and violated the project
  * convention `static const char *TAG = "..."` (see coding_rules and
- * reference/door_sensor.c). */
+ * reference/door_sensor.c).
+ */
 static const char *TAG = "temp_sensor";
 
 static TaskHandle_t s_pTaskHandler = NULL;
@@ -35,7 +37,10 @@ static int16_t s_wLastReading = 0;
 static bool s_isDataReady = false;
 
 
-static void s_tempAlertIntrEvent(void *pArg) {
+/* fix(E3): function opening brace must be on its own line, per coding_rules
+ * (see reference/door_sensor.c for the canonical style). */
+static void s_tempAlertIntrEvent(void *pArg)
+{
 	BaseType_t ulHigherPriorityTaskWoken = pdFALSE;
 	gpio_isr_handler_remove(CONFIG_PIN_TEMP_ALERT);
 	xSemaphoreGiveFromISR(s_pSemaphoreHandle, &ulHigherPriorityTaskWoken);
@@ -133,7 +138,13 @@ read_done:
 }
 
 
-esp_err_t temperatureSensorInit() {
+/* fix(E2,E3): the empty parameter list must be `(void)` — the K&R-style `()`
+ * disables argument-list type checking, so an accidental call site like
+ * `temperatureSensorInit(foo)` would compile silently. The header already
+ * declares `(void)`; matching the definition restores prototype checking.
+ * fix(E3): opening brace on its own line. */
+esp_err_t temperatureSensorInit(void)
+{
 	s_pSemaphoreHandle = xSemaphoreCreateBinaryStatic(&s_sSemaphoreBuffer);
 
 	s_configureGpio();
