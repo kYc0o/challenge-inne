@@ -30,6 +30,22 @@
 #define DEBOUNCE_TIME_MS			30
 
 /*
+ * fix(E5): replace magic numbers with named macros (per coding_rules).
+ * fix(B3): TASK_STACK_SIZE was 1024 — far too small once the task body
+ * does a `snprintf` of a float and several ESP_LOG calls (the ESP-IDF
+ * logging path plus soft-float routinely consume 1.5–2 KB on ESP32-S3).
+ * Reference/door_sensor.c uses 2560 for a strictly simpler task; that is
+ * the project-wide minimum.
+ */
+#define TASK_STACK_SIZE				2560
+#define TASK_PRIORITY				5
+#define TASK_CORE					1
+#define ALERT_MSG_LEN				48
+#define TEMP_ALERT_HIGH_RAW			5000
+#define TEMP_ALERT_LOW_RAW			(-1000)
+#define TEMP_LSB_PER_DEG_C			256.0f
+
+/*
  * fix(E1): TAG must be file-static, const, and a pointer to a const string
  * literal. The previous `char TAG[] = "..."` had external linkage (collides
  * across TUs), put the bytes in writable .data, and violated the project
@@ -123,7 +139,7 @@ static void s_tempSensorTask(void *pArgs)
 			goto read_done;
 		}
 
-		float result = (float)wReading / 256.0f;
+		float result = (float)wReading / TEMP_LSB_PER_DEG_C;  /* fix(E5) */
 		ESP_LOGI(TAG, "temperature: %.1f C", result);
 
 		s_wLastReading = wReading;
@@ -133,12 +149,13 @@ static void s_tempSensorTask(void *pArgs)
 			s_cbTempCallback(wReading);
 		}
 
-		char *pAlertMsg = (char *)malloc(48);
+		char *pAlertMsg = (char *)malloc(ALERT_MSG_LEN);  /* fix(E5) */
 		if (NULL != pAlertMsg) {  /* fix(E4) */
-			snprintf(pAlertMsg, 48, "temp_alert:raw=%d,c=%.1f", wReading, result);
+			snprintf(pAlertMsg, ALERT_MSG_LEN, "temp_alert:raw=%d,c=%.1f", wReading, result);
 		}
 
-		if (5000 < wReading || -1000 > wReading) {
+		/* fix(E5): named alert thresholds. */
+		if (TEMP_ALERT_HIGH_RAW < wReading || TEMP_ALERT_LOW_RAW > wReading) {
 			ESP_LOGW(TAG, "%s", pAlertMsg);
 			free(pAlertMsg);
 		}
@@ -166,8 +183,9 @@ esp_err_t temperatureSensorInit(void)
 
 	s_configureGpio();
 
-	if (!xTaskCreatePinnedToCore(s_tempSensorTask, "temp_sensor", 1024,
-			NULL, 5, &s_pTaskHandler, 1)) {
+	/* fix(E5,B3): named macros and stack bumped to project minimum. */
+	if (!xTaskCreatePinnedToCore(s_tempSensorTask, "temp_sensor", TASK_STACK_SIZE,
+			NULL, TASK_PRIORITY, &s_pTaskHandler, TASK_CORE)) {
 		ESP_LOGE(TAG, "Error starting task");
 		return ESP_FAIL;
 	}
