@@ -37,8 +37,10 @@ static int16_t s_wLastReading = 0;
 static bool s_isDataReady = false;
 
 
-/* fix(E3): function opening brace must be on its own line, per coding_rules
- * (see reference/door_sensor.c for the canonical style). */
+/*
+ * fix(E3): function opening brace must be on its own line, per coding_rules
+ * (see reference/door_sensor.c for the canonical style).
+ */
 static void s_tempAlertIntrEvent(void *pArg)
 {
 	BaseType_t ulHigherPriorityTaskWoken = pdFALSE;
@@ -70,7 +72,11 @@ static esp_err_t s_readTemperature(int16_t *pTemperature)
 		I2C_NUM_1, TEMP_SENSOR_I2C_ADDR, (uint8_t[]){TEMP_REG_DATA}, 1,
 		data, 2, pdMS_TO_TICKS(100));
 
-	if (lErr == ESP_OK) {
+	/*
+	 * fix(E4): constant on the LHS so an accidental `=` instead of `==` fails
+	 * to compile. Same rationale at every comparison below.
+	 */
+	if (ESP_OK == lErr) {
 		int temperature = ((int16_t)data[0] << 8) | data[1];
 		*pTemperature = temperature;
 	}
@@ -104,7 +110,7 @@ static void s_tempSensorTask(void *pArgs)
 		int16_t wReading = 0;
 		esp_err_t lErr = s_readTemperature(&wReading);
 
-		if (lErr != ESP_OK) {
+		if (ESP_OK != lErr) {  /* fix(E4) */
 			ESP_LOGE(TAG, "read error: 0x%X", lErr);
 			goto read_done;
 		}
@@ -120,7 +126,7 @@ static void s_tempSensorTask(void *pArgs)
 		}
 
 		char *pAlertMsg = (char *)malloc(48);
-		if (pAlertMsg != NULL) {
+		if (NULL != pAlertMsg) {  /* fix(E4) */
 			snprintf(pAlertMsg, 48, "temp_alert:raw=%d,c=%.1f", wReading, result);
 		}
 
@@ -138,11 +144,14 @@ read_done:
 }
 
 
-/* fix(E2,E3): the empty parameter list must be `(void)` — the K&R-style `()`
+/*
+ * fix(E2,E3): the empty parameter list must be `(void)` — the K&R-style `()`
  * disables argument-list type checking, so an accidental call site like
  * `temperatureSensorInit(foo)` would compile silently. The header already
  * declares `(void)`; matching the definition restores prototype checking.
- * fix(E3): opening brace on its own line. */
+ *
+ * fix(E3): opening brace on its own line.
+ */
 esp_err_t temperatureSensorInit(void)
 {
 	s_pSemaphoreHandle = xSemaphoreCreateBinaryStatic(&s_sSemaphoreBuffer);
@@ -161,7 +170,7 @@ esp_err_t temperatureSensorInit(void)
 
 esp_err_t temperatureSensorRead(int16_t *pTemperature)
 {
-	if (pTemperature == NULL) {
+	if (NULL == pTemperature) {  /* fix(E4) */
 		return ESP_ERR_INVALID_ARG;
 	}
 
