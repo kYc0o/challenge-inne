@@ -181,3 +181,58 @@ in `$PATH`. After a `source ~/.zshrc` in the running terminal the same is true.
 `~/.espressif/idf-env.json` (v6.1 entry removed), `~/.espressif/idf-env.json.bak`.
 
 **Next.** Close this session. New chat → Phase 1 (bug review).
+
+---
+
+## 2026-04-26 — Phase 1 — Bug review of `temperature_sensor`
+
+**What.** Read [`temperature_sensor.c`](part1_bug_review/temperature_sensor.c)
+and [`.h`](part1_bug_review/temperature_sensor.h) line by line with
+[`coding_rules`](coding_rules/README_C_code_rules.md) and
+[`reference/door_sensor.c`](reference/door_sensor.c) open. Produced
+[`part1_bug_review/REVIEW.md`](part1_bug_review/REVIEW.md): 19 distinct
+findings grouped into the five categories the challenge calls out
+(architecture, platform, concurrency, resource, convention). Each entry
+gives **What** (quoted snippet with file-link), **Why** (consequence), and
+**Fix** (corrected snippet). A summary table at the end maps every finding
+to a category, a severity, and a one-line remediation.
+
+**Why.** Part 1's deliverable is the review itself, but it doubles as the
+spec for our own Part 2 implementation: every "fix" pattern we recommend
+(IRAM ISR with conditional yield, `i2cRead`/`i2cWrite`, stack-buffered
+formatting, `goto init_fail` cleanup, `static const char *TAG`, magic-number
+extraction, constant-on-the-left comparisons) is a pattern the ALS3000
+driver must follow. Doing the review first hardens our internal checklist
+before we write a single line of `ambient_light.c`.
+
+**Key findings (highlights).**
+
+- **High-severity architecture/platform**: raw `i2c_master_*` instead of
+  `hw_i2c`, missing `IRAM_ATTR`, unconditional `portYIELD_FROM_ISR()`,
+  1024-byte task stack (vs project minimum 2560), and no rollback when
+  `xTaskCreatePinnedToCore` fails.
+- **Concurrency**: `s_wLastReading` and `s_isDataReady` published from the
+  task and read from arbitrary callers with no `volatile`, no critical
+  section, no memory barrier — torn read / cross-core ordering hazard on
+  the dual-core ESP32-S3.
+- **Resource**: `pAlertMsg = malloc(48)` is allocated on every alert but
+  freed only inside the `5000 < wReading || -1000 > wReading` branch
+  → 48-byte leak per non-extreme reading; if `malloc` returns NULL the
+  alert branch then prints a NULL `%s`. Both vanish if the buffer moves
+  to the task stack.
+- **Conventions**: `char TAG[]` (must be `static const char *`),
+  `temperatureSensorInit()` (must be `(void)`), opening braces on the
+  function-declarator line, `lErr == ESP_OK` (constant-on-right), seven
+  magic numbers without `#define`, prefix mismatches
+  (`ulHigherPriorityTaskWoken` for `BaseType_t`, `data` for a
+  `uint8_t[]` array, `int temperature`, `float result`).
+
+**Self-check.** Counted findings per category: 3 architecture, 4 platform
+(one cross-reference), 2 concurrency, 3 resource, 7 convention — every
+challenge-mandated bucket has ≥1 finding, satisfying PLAN.md item 1.4.
+
+**Artifacts.** [`part1_bug_review/REVIEW.md`](part1_bug_review/REVIEW.md).
+
+**Next.** Phase 2 — implement the ALS3000 driver under
+[`part2_new_component/`](part2_new_component/), applying the patterns the
+review recommends.
