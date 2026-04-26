@@ -236,3 +236,106 @@ challenge-mandated bucket has ≥1 finding, satisfying PLAN.md item 1.4.
 **Next.** Phase 2 — implement the ALS3000 driver under
 [`part2_new_component/`](part2_new_component/), applying the patterns the
 review recommends.
+
+---
+
+## 2026-04-27 — Phase 1 — Empirical baseline: the buggy code compiles *and* runs
+
+**What.** Before going line-by-line through the fixes catalogued in
+[`part1_bug_review/REVIEW.md`](part1_bug_review/REVIEW.md), I wanted ground
+truth: does the unmodified `temperature_sensor.c` actually build, link,
+and run under the project's own toolchain? Created a minimal scaffold
+under [`part1_bug_review/unit_tests/`](part1_bug_review/unit_tests/) that
+mirrors the reference layout and uses the same mocks
+(`freertos`, `driver`, `hw_i2c`, `device_config`):
+
+- [`unit_tests/CMakeLists.txt`](part1_bug_review/unit_tests/CMakeLists.txt) — top-level project, `COMPONENT_NAME = "temperature_sensor"`, four `EXTRA_COMPONENT_DIRS` (note: includes `hw_i2c` even though the original code does not currently use it; harmless, and we will need it once the file is fixed).
+- [`unit_tests/sdkconfig.defaults`](part1_bug_review/unit_tests/sdkconfig.defaults) — same defaults as `test_support/sdkconfig.defaults`.
+- [`unit_tests/main/CMakeLists.txt`](part1_bug_review/unit_tests/main/CMakeLists.txt) — globs `../*.c`, requires `cmock driver device_config hw_i2c`, `--coverage`.
+- [`unit_tests/main/main.c`](part1_bug_review/unit_tests/main/main.c) — explicitly **not** a real test of `temperature_sensor`; just a Unity scaffold that takes the address of `temperatureSensorInit` so the linker pulls the whole TU in. Real tests come in Phase 3 against the corrected driver.
+
+Build:
+
+```
+$ idf.py --preview set-target linux
+$ idf.py build
+[37/37] Linking C executable unit_tests.elf
+$ ./build/unit_tests.elf
+main/main.c:36:testTemperatureSensorBuilds:PASS
+1 Tests 0 Failures 0 Ignored — OK
+```
+
+**Verdict.** Compiles cleanly under `-Wall -Werror=all -Wextra` (the IDF
+default flag set, see `build/compile_commands.json`), links, and the test
+binary exits 0. **Zero warnings, zero errors** on the buggy file.
+
+**Why this matters / lesson learned.** I should not have taken the
+`CHALLENGE.md` claim *"the code compiles but contains multiple bugs"* on
+faith. Even when the author is correct, running the build is the only way
+to:
+
+1. Confirm the starting state of the toolchain — any later regression is
+   then unambiguously ours.
+2. Enumerate which classes of defect the compiler **does** catch, so we
+   know which findings need *human* justification in the review and
+   which we can lean on `-Werror` to police going forward.
+3. Discover gaps in the project's own checks (e.g. that
+   `-Wno-unused-parameter` is on, that the Linux mock target neuters
+   `IRAM_ATTR` and `portYIELD_FROM_ISR`, that `-fanalyzer` is **off**).
+
+**Why specific findings stayed silent.**
+
+- **Raw I2C calls (A1).** `i2c_master_write_read_device` /
+  `i2c_master_write_to_device` are declared in ESP-IDF's `driver/i2c.h`
+  and exported by the IDF `driver` archive even on the Linux preview
+  target, so the link resolves. The project rule "all I2C through
+  `hw_i2c`" is enforced by code review, not the linker.
+- **`malloc` leak (D1) — the most surprising silence.** This is a
+  textbook `-fanalyzer` finding (gcc ≥ 10) but ESP-IDF does not enable
+  the static analyzer; clang's equivalent `-Xanalyzer` likewise. The
+  `malloc(48)` is unconditional, the `free` is gated by a runtime
+  comparison, and the compiler cannot prove the gate is always taken.
+  Only a path-sensitive analyzer would see it. **Action item:** when we
+  write the ALS3000 driver in Phase 2, run `gcc -fanalyzer` on the
+  source as a one-off sanity pass; the project's default flags will not
+  catch this class of bug for us.
+- **Use of `pAlertMsg` after possible NULL malloc (D2).** Same reason
+  — flow-sensitive nullability tracking is not on.
+- **`temperatureSensorInit()` vs `(void)` mismatch (E2).** K&R-style
+  empty parameter list is valid C; gcc/clang only warn under
+  `-Wstrict-prototypes`, which is **not** in IDF's defaults. Worth
+  filing as a future enhancement to the project's `-W…` set.
+- **`char TAG[]` (E1).** Legal C, no warning. Would be caught by
+  `-Wmissing-variable-declarations` (clang) plus `-Wwrite-strings`,
+  neither default.
+- **Magic numbers, brace style, const-on-right (E4–E6).** Project
+  conventions, not language rules — invisible to the compiler.
+- **`IRAM_ATTR` missing (B1), 1024-byte stack (B3),
+  unconditional `portYIELD_FROM_ISR` (B2).** The Linux mock target
+  defines `portYIELD_FROM_ISR()` to nothing
+  ([`test_support/unit_tests_definitions.h`](test_support/unit_tests_definitions.h))
+  and `IRAM_ATTR` is also empty there. These bugs exist on the *target*
+  hardware (ESP32-S3) where the macros are real; the host build cannot
+  observe them. **Implication:** a green host-test run is necessary but
+  not sufficient — I will keep this in mind throughout Phase 2/3.
+- **Race on `s_wLastReading` / `s_isDataReady` (C1).** Concurrency
+  hazards live outside the type system; would require ThreadSanitizer
+  or a model checker, neither of which is wired up.
+
+**Updates to the review.** None. Every finding in `REVIEW.md` is still
+valid; this entry is the missing methodological caveat —
+*"compiles cleanly under the project's default flags"* — that should
+have been in my opening read of the file. The summary table column
+"severity" is unaffected: a defect that the compiler cannot see is, if
+anything, *more* important to call out in human review.
+
+**Artifacts.**
+
+- [`part1_bug_review/unit_tests/`](part1_bug_review/unit_tests/) (new
+  scaffold; will be replaced/expanded once Phase 1 fixes land — kept
+  for now so we can re-run it after every fix).
+- `part1_bug_review/unit_tests/build/` (gitignored).
+
+**Next.** Walk through `REVIEW.md` finding by finding, applying the fix,
+re-running the scaffold after each commit, and recording any
+behavioural delta here.
