@@ -8,7 +8,16 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <driver/gpio.h>
-#include <driver/i2c.h>
+/*
+ * fix(A1,A3): all I2C goes through the project's shared, mutex-protected
+ * bus (i2cRead / i2cWrite from hw_i2c.h). The original code used raw
+ * `i2c_master_*` from <driver/i2c.h>, which (a) bypasses the bus mutex so
+ * concurrent components can corrupt each other's transactions, (b) hard-codes
+ * I2C_NUM_1 instead of letting the platform layer decide, and (c) makes the
+ * component impossible to unit-test against the project's CMock mocks for
+ * hw_i2c.
+ */
+#include "hw_i2c.h"
 
 #define TEMP_SENSOR_I2C_ADDR		0x48
 #define TEMP_REG_DATA				0x00
@@ -68,9 +77,8 @@ static esp_err_t s_readTemperature(int16_t *pTemperature)
 {
 	uint8_t data[2] = {0};
 
-	esp_err_t lErr = i2c_master_write_read_device(
-		I2C_NUM_1, TEMP_SENSOR_I2C_ADDR, (uint8_t[]){TEMP_REG_DATA}, 1,
-		data, 2, pdMS_TO_TICKS(100));
+	/* fix(A1): use the abstraction; the timeout is owned by hw_i2c. */
+	esp_err_t lErr = i2cRead(TEMP_SENSOR_I2C_ADDR, TEMP_REG_DATA, data, sizeof(data));
 
 	/*
 	 * fix(E4): constant on the LHS so an accidental `=` instead of `==` fails
@@ -88,8 +96,8 @@ static esp_err_t s_readTemperature(int16_t *pTemperature)
 static esp_err_t s_writeConfig(uint8_t ubValue)
 {
 	uint8_t pTxBuff[2] = {TEMP_REG_CONFIG, ubValue};
-	return i2c_master_write_to_device(
-		I2C_NUM_1, TEMP_SENSOR_I2C_ADDR, pTxBuff, 2, pdMS_TO_TICKS(100));
+	/* fix(A1): use the abstraction. */
+	return i2cWrite(TEMP_SENSOR_I2C_ADDR, pTxBuff, sizeof(pTxBuff));
 }
 
 
