@@ -1,0 +1,27 @@
+# Build artifacts
+build/
+**/build/
+*.o
+*.elf
+*.map
+*.bin
+
+# ESP-IDF
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# Coverage
+*.gcda
+*.gcno
+*.gcov
+coverage/
+
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+.idea/
