@@ -18,6 +18,25 @@
  */
 #include "hw_i2c.h"
 
+/*
+ * Host-only stubs for ESP-IDF's cross-core spinlock primitives. The Linux
+ * preview FreeRTOS port does not provide `portMUX_TYPE` / `portENTER_CRITICAL`
+ * (they are an Espressif extension on top of vanilla FreeRTOS). Defining
+ * them globally via the force-included `unit_tests_definitions.h` would
+ * break the include sequence in ESP-IDF's own components, because
+ * <freertos/portable.h> uses `#ifndef portENTER_CRITICAL` as the gate to
+ * pull in <freertos/portmacro.h>. Scoping the stubs to this TU and gating
+ * them on PROJECT_UNIT_TESTS keeps the on-target build untouched.
+ */
+#ifdef PROJECT_UNIT_TESTS
+#ifndef portENTER_CRITICAL
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED		0
+#define portENTER_CRITICAL(mux)				((void)(mux))
+#define portEXIT_CRITICAL(mux)				((void)(mux))
+#endif
+#endif
+
 #define TEMP_SENSOR_I2C_ADDR		0x48
 #define TEMP_REG_DATA				0x00
 #define TEMP_REG_CONFIG				0x01
@@ -56,9 +75,29 @@ static const char *TAG = "temp_sensor";
 static TaskHandle_t s_pTaskHandler = NULL;
 static SemaphoreHandle_t s_pSemaphoreHandle = NULL;
 static StaticSemaphore_t s_sSemaphoreBuffer;
+
+/*
+ * fix(C1): the cached reading and the data-ready flag are produced by the
+ * task on core 1 and consumed by `temperatureSensorRead` on whatever core
+ * the caller runs on. Without synchronisation a reader can observe
+ * `s_isDataReady == true` while `s_wLastReading` still holds half of the
+ * previous sample (the int16 store is one instruction on Xtensa, but the
+ * compiler is otherwise free to reorder the two stores). A portMUX spinlock
+ * is the standard ESP-IDF cross-core primitive for short critical sections
+ * outside an ISR — cheaper than a mutex and safe to mix with FreeRTOS
+ * scheduling. `volatile` on its own would not help: it forbids reordering
+ * within a single thread but not across cores.
+ *
+ * fix(C2): the callback pointer is read in the task and written by
+ * `temperatureSensorRegisterCallback` from arbitrary context. Snapshotting
+ * it under the same lock and invoking the local copy avoids the
+ * read-then-call race where the pointer could be cleared between the NULL
+ * check and the call.
+ */
+static portMUX_TYPE s_sLock = portMUX_INITIALIZER_UNLOCKED;
 static TemperatureCallback_t s_cbTempCallback = NULL;
-static int16_t s_wLastReading = 0;
-static bool s_isDataReady = false;
+static volatile int16_t s_wLastReading = 0;
+static volatile bool s_isDataReady = false;
 
 
 /*
@@ -170,11 +209,16 @@ static void s_tempSensorTask(void *pArgs)
 		float fResult = (float)wReading / TEMP_LSB_PER_DEG_C;  /* fix(E5,E6) */
 		ESP_LOGI(TAG, "temperature: %.1f C", fResult);
 
+		/* fix(C1,C2): publish reading and snapshot the callback atomically. */
+		TemperatureCallback_t cbLocal = NULL;
+		taskENTER_CRITICAL(&s_sLock);
 		s_wLastReading = wReading;
 		s_isDataReady = true;
+		cbLocal = s_cbTempCallback;
+		taskEXIT_CRITICAL(&s_sLock);
 
-		if (NULL != s_cbTempCallback) {
-			s_cbTempCallback(wReading);
+		if (NULL != cbLocal) {
+			cbLocal(wReading);
 		}
 
 		/*
@@ -262,18 +306,27 @@ esp_err_t temperatureSensorRead(int16_t *pwTemperature)
 		return ESP_ERR_INVALID_ARG;
 	}
 
+	/* fix(C1): pair with the task-side publish so the reader sees a
+	 * consistent (flag, value) tuple. */
+	esp_err_t lErr = ESP_OK;
+	taskENTER_CRITICAL(&s_sLock);
 	if (!s_isDataReady) {
-		return ESP_ERR_NOT_FOUND;
+		lErr = ESP_ERR_NOT_FOUND;
+	} else {
+		*pwTemperature = s_wLastReading;
 	}
+	taskEXIT_CRITICAL(&s_sLock);
 
-	*pwTemperature = s_wLastReading;
-	return ESP_OK;
+	return lErr;
 }
 
 
 void temperatureSensorRegisterCallback(TemperatureCallback_t cbCallback)
 {
+	/* fix(C2): pair with the task-side snapshot. */
+	taskENTER_CRITICAL(&s_sLock);
 	s_cbTempCallback = cbCallback;
+	taskEXIT_CRITICAL(&s_sLock);
 }
 
 
