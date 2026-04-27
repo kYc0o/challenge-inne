@@ -1,7 +1,6 @@
 #include "temperature_sensor.h"
 #include "device_config.h"
 #include <string.h>
-#include <stdlib.h>
 #include "esp_err.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -178,15 +177,29 @@ static void s_tempSensorTask(void *pArgs)
 			s_cbTempCallback(wReading);
 		}
 
-		char *pAlertMsg = (char *)malloc(ALERT_MSG_LEN);  /* fix(E5) */
-		if (NULL != pAlertMsg) {  /* fix(E4) */
-			snprintf(pAlertMsg, ALERT_MSG_LEN, "temp_alert:raw=%d,c=%.1f", wReading, fResult);
-		}
-
+		/*
+		 * fix(D1): the original code did `malloc(48)` unconditionally and
+		 * freed only inside the alert branch, leaking 48 bytes per
+		 * non-extreme reading (i.e. essentially every iteration on a
+		 * working sensor). On a long-running medical device this exhausts
+		 * the heap.
+		 *
+		 * fix(D2): if malloc returned NULL, the alert branch then printed
+		 * `ESP_LOGW(TAG, "%s", pAlertMsg)` with a NULL pointer — undefined
+		 * behaviour by the C standard. Memory pressure would have turned a
+		 * recoverable allocation failure into a crash.
+		 *
+		 * fix(D3): there is no reason to use the heap on the alert hot
+		 * path (potentially up to ~33 Hz given the 30 ms debounce). The
+		 * task stack — sized 2560 since fix(B3) — has plenty of room for
+		 * a 48-byte buffer with a clearly bounded lifetime.
+		 */
 		/* fix(E5): named alert thresholds. */
 		if (TEMP_ALERT_HIGH_RAW < wReading || TEMP_ALERT_LOW_RAW > wReading) {
-			ESP_LOGW(TAG, "%s", pAlertMsg);
-			free(pAlertMsg);
+			char szAlertMsg[ALERT_MSG_LEN];
+			snprintf(szAlertMsg, sizeof(szAlertMsg),
+			         "temp_alert:raw=%d,c=%.1f", wReading, fResult);
+			ESP_LOGW(TAG, "%s", szAlertMsg);
 		}
 
 read_done:
