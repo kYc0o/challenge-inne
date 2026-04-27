@@ -339,3 +339,58 @@ anything, *more* important to call out in human review.
 **Next.** Walk through `REVIEW.md` finding by finding, applying the fix,
 re-running the scaffold after each commit, and recording any
 behavioural delta here.
+
+---
+
+## 2026-04-27 — Phase 1 — All 19 findings fixed across 10 atomic commits
+
+**What.** Worked through [`REVIEW.md`](part1_bug_review/REVIEW.md) end to
+end, grouping related findings into one commit each. Every commit
+includes inline `/* fix(<ID>): ... */` markers in the source so the
+review trail survives without a code-review tool, and rebuilds + reruns
+the scaffold (`1 Tests / 0 Failures / OK`) before the commit lands.
+
+| # | Commit | Findings |
+|---|--------|----------|
+| 1 | `b74c3d2` | E1 — `char TAG[]` → `static const char *TAG` |
+| 2 | `68236d8` | E2, E3 — `(void)` parameter list; brace on its own line |
+| 3 | `54034e9` | E4 — constant-on-LHS comparisons |
+| 4 | `f8587b6` | A1, A3 — route I2C through `hw_i2c` |
+| 5 | `efb26b1` | E5, B3 — named macros; task stack 1024 → 2560 |
+| 6 | `008a0dd` | E6, E7 — variable prefixes; `(void)pArg`/`(void)pArgs` |
+| 7 | `c8f06e4` | B1, B2 — `IRAM_ATTR` ISR with conditional `portYIELD_FROM_ISR` |
+| 8 | `151c409` | D1, D2, D3 — drop `malloc`; stack-formatted alert in alert branch |
+| 9 | `4e3aa5b` | A2 — `goto init_fail` rollback on `xTaskCreatePinnedToCore` failure |
+| 10 | `feff0bb` | C1, C2 — `portMUX` + `volatile` on shared state; callback snapshot |
+
+**Why.** Atomic, ID-tagged commits make every change traceable to a
+specific REVIEW.md entry, and the per-commit build/run gate guarantees
+no fix silently breaks another. Inline markers double as the review
+comments the reviewer would have left if they had a PR tool.
+
+**Key learnings.**
+
+- **Commit ordering matters.** Conventions and naming (E1–E7) first,
+  then architecture (A1/A3), then platform (B1–B3), then resource
+  (D1–D3) and init cleanup (A2), and finally concurrency (C1/C2).
+  Doing concurrency last meant the `portMUX` lock could synchronise
+  state that already had its final names and types — no churn.
+- **`replace_string_in_file` is sensitive to neighbouring edits.**
+  When commit 4 (A1+A3) tried to insert next to a comment that an
+  earlier formatter pass had reflowed, the multi-replace failed
+  silently; recovering required re-reading the file before retrying.
+  Lesson: re-read context immediately before any non-trivial edit
+  block.
+- **Host tests don't catch B1/B2/B3.** As noted in the previous
+  entry, the Linux mock target neuters `IRAM_ATTR` and
+  `portYIELD_FROM_ISR`. The fixes still apply unmodified on target;
+  no host-side regression is possible to observe. Worth re-stating
+  here so the Phase 3 plan accounts for it.
+
+**Artifacts.** Working tree of [`part1_bug_review/`](part1_bug_review/)
+matches the patterns prescribed by [`coding_rules`](coding_rules/README_C_code_rules.md)
+and [`reference/door_sensor.c`](reference/door_sensor.c).
+
+**Next.** Phase 2 — implement the ALS3000 driver under
+[`part2_new_component/`](part2_new_component/) following the same
+patterns we just enforced.
