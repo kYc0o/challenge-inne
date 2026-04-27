@@ -221,6 +221,8 @@ read_done:
  */
 esp_err_t temperatureSensorInit(void)
 {
+	esp_err_t lErr = ESP_OK;
+
 	s_pSemaphoreHandle = xSemaphoreCreateBinaryStatic(&s_sSemaphoreBuffer);
 
 	s_configureGpio();
@@ -229,10 +231,28 @@ esp_err_t temperatureSensorInit(void)
 	if (!xTaskCreatePinnedToCore(s_tempSensorTask, "temp_sensor", TASK_STACK_SIZE,
 			NULL, TASK_PRIORITY, &s_pTaskHandler, TASK_CORE)) {
 		ESP_LOGE(TAG, "Error starting task");
-		return ESP_FAIL;
+		lErr = ESP_FAIL;
+		goto init_fail;
 	}
 
 	return ESP_OK;
+
+	/*
+	 * fix(A2): roll back partially-initialised resources on failure. The
+	 * original code returned ESP_FAIL with the GPIO still configured and
+	 * the ISR still armed against a live semaphore that no task would ever
+	 * take — the first edge on CONFIG_PIN_TEMP_ALERT would then `Give`
+	 * into a void and (before fix(B2)) yield from an ISR with no consumer.
+	 * Removing the handler and resetting the pin returns the component to
+	 * the same observable state as before init was called, so a retry is
+	 * safe. The static semaphore buffer is reusable; we only zero the
+	 * handle to mark the component uninitialised.
+	 */
+init_fail:
+	gpio_isr_handler_remove(CONFIG_PIN_TEMP_ALERT);
+	gpio_reset_pin(CONFIG_PIN_TEMP_ALERT);
+	s_pSemaphoreHandle = NULL;
+	return lErr;
 }
 
 
