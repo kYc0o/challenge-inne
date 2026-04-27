@@ -17,10 +17,10 @@ esp_err_t temperatureSensorInit(void);
 /**
  * @brief Read the last measured temperature value
  *
- * @param pTemperature - pointer to store temperature in 0.1°C units
+ * @param pwTemperature - pointer to store temperature in 0.1°C units
  * @return ESP_OK if data is available, ESP_ERR_NOT_FOUND if no reading yet
  */
-esp_err_t temperatureSensorRead(int16_t *pTemperature);
+esp_err_t temperatureSensorRead(int16_t *pwTemperature);
 
 /**
  * @brief Register a callback for new temperature readings

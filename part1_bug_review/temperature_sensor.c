@@ -68,9 +68,14 @@ static bool s_isDataReady = false;
  */
 static void s_tempAlertIntrEvent(void *pArg)
 {
-	BaseType_t ulHigherPriorityTaskWoken = pdFALSE;
+	(void)pArg;  /* fix(E7): silence -Wunused-parameter under stricter flags. */
+	/*
+	 * fix(E6): BaseType_t is signed (int32_t-ish); the `ul` prefix implies
+	 * uint32_t. Reference/door_sensor.c uses `ub`; matching that here.
+	 */
+	BaseType_t ubHigherPriorityTaskWoken = pdFALSE;
 	gpio_isr_handler_remove(CONFIG_PIN_TEMP_ALERT);
-	xSemaphoreGiveFromISR(s_pSemaphoreHandle, &ulHigherPriorityTaskWoken);
+	xSemaphoreGiveFromISR(s_pSemaphoreHandle, &ubHigherPriorityTaskWoken);
 	portYIELD_FROM_ISR();
 }
 
@@ -89,20 +94,25 @@ static void s_configureGpio(void)
 }
 
 
-static esp_err_t s_readTemperature(int16_t *pTemperature)
+static esp_err_t s_readTemperature(int16_t *pwTemperature)
 {
-	uint8_t data[2] = {0};
+	/*
+	 * fix(E6): array-of-uint8_t parameter naming follows the pointer-style
+	 * `pub` prefix per coding_rules.
+	 */
+	uint8_t pubData[2] = {0};
 
 	/* fix(A1): use the abstraction; the timeout is owned by hw_i2c. */
-	esp_err_t lErr = i2cRead(TEMP_SENSOR_I2C_ADDR, TEMP_REG_DATA, data, sizeof(data));
+	esp_err_t lErr = i2cRead(TEMP_SENSOR_I2C_ADDR, TEMP_REG_DATA, pubData, sizeof(pubData));
 
 	/*
 	 * fix(E4): constant on the LHS so an accidental `=` instead of `==` fails
 	 * to compile. Same rationale at every comparison below.
 	 */
 	if (ESP_OK == lErr) {
-		int temperature = ((int16_t)data[0] << 8) | data[1];
-		*pTemperature = temperature;
+		/* fix(E6): use a typed and prefixed variable. */
+		int16_t wTemperature = (int16_t)(((uint16_t)pubData[0] << 8) | pubData[1]);
+		*pwTemperature = wTemperature;
 	}
 
 	return lErr;
@@ -111,14 +121,16 @@ static esp_err_t s_readTemperature(int16_t *pTemperature)
 
 static esp_err_t s_writeConfig(uint8_t ubValue)
 {
-	uint8_t pTxBuff[2] = {TEMP_REG_CONFIG, ubValue};
+	/* fix(E6): pubTxBuff matches the pointer/array convention. */
+	uint8_t pubTxBuff[2] = {TEMP_REG_CONFIG, ubValue};
 	/* fix(A1): use the abstraction. */
-	return i2cWrite(TEMP_SENSOR_I2C_ADDR, pTxBuff, sizeof(pTxBuff));
+	return i2cWrite(TEMP_SENSOR_I2C_ADDR, pubTxBuff, sizeof(pubTxBuff));
 }
 
 
 static void s_tempSensorTask(void *pArgs)
 {
+	(void)pArgs;  /* fix(E7) */
 	#ifdef PROJECT_UNIT_TESTS
 		bool isInfiniteLoop = false;
 	#else
@@ -139,8 +151,8 @@ static void s_tempSensorTask(void *pArgs)
 			goto read_done;
 		}
 
-		float result = (float)wReading / TEMP_LSB_PER_DEG_C;  /* fix(E5) */
-		ESP_LOGI(TAG, "temperature: %.1f C", result);
+		float fResult = (float)wReading / TEMP_LSB_PER_DEG_C;  /* fix(E5,E6) */
+		ESP_LOGI(TAG, "temperature: %.1f C", fResult);
 
 		s_wLastReading = wReading;
 		s_isDataReady = true;
@@ -151,7 +163,7 @@ static void s_tempSensorTask(void *pArgs)
 
 		char *pAlertMsg = (char *)malloc(ALERT_MSG_LEN);  /* fix(E5) */
 		if (NULL != pAlertMsg) {  /* fix(E4) */
-			snprintf(pAlertMsg, ALERT_MSG_LEN, "temp_alert:raw=%d,c=%.1f", wReading, result);
+			snprintf(pAlertMsg, ALERT_MSG_LEN, "temp_alert:raw=%d,c=%.1f", wReading, fResult);
 		}
 
 		/* fix(E5): named alert thresholds. */
@@ -194,9 +206,9 @@ esp_err_t temperatureSensorInit(void)
 }
 
 
-esp_err_t temperatureSensorRead(int16_t *pTemperature)
+esp_err_t temperatureSensorRead(int16_t *pwTemperature)
 {
-	if (NULL == pTemperature) {  /* fix(E4) */
+	if (NULL == pwTemperature) {  /* fix(E4) */
 		return ESP_ERR_INVALID_ARG;
 	}
 
@@ -204,7 +216,7 @@ esp_err_t temperatureSensorRead(int16_t *pTemperature)
 		return ESP_ERR_NOT_FOUND;
 	}
 
-	*pTemperature = s_wLastReading;
+	*pwTemperature = s_wLastReading;
 	return ESP_OK;
 }
 
