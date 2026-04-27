@@ -65,8 +65,17 @@ static bool s_isDataReady = false;
 /*
  * fix(E3): function opening brace must be on its own line, per coding_rules
  * (see reference/door_sensor.c for the canonical style).
+ *
+ * fix(B1): place the ISR in IRAM. Without IRAM_ATTR a flash cache miss or an
+ * in-progress flash op can stall the handler by tens of microseconds.
+ *
+ * fix(B2): yield only when the give actually woke a higher-priority task.
+ * The original code called portYIELD_FROM_ISR() unconditionally and dropped
+ * the give's return value, forcing a context switch out of every interrupt
+ * (inflating IRQ latency) and silently masking missed semaphore signals.
+ * Mirrors reference/door_sensor.c.
  */
-static void s_tempAlertIntrEvent(void *pArg)
+static void IRAM_ATTR s_tempAlertIntrEvent(void *pArg)
 {
 	(void)pArg;  /* fix(E7): silence -Wunused-parameter under stricter flags. */
 	/*
@@ -74,9 +83,17 @@ static void s_tempAlertIntrEvent(void *pArg)
 	 * uint32_t. Reference/door_sensor.c uses `ub`; matching that here.
 	 */
 	BaseType_t ubHigherPriorityTaskWoken = pdFALSE;
+
+	/*
+	 * Disable the interrupt immediately to prevent re-entry during debounce.
+	 * The task re-arms the handler at the bottom of its loop.
+	 */
 	gpio_isr_handler_remove(CONFIG_PIN_TEMP_ALERT);
-	xSemaphoreGiveFromISR(s_pSemaphoreHandle, &ubHigherPriorityTaskWoken);
-	portYIELD_FROM_ISR();
+
+	BaseType_t ubRet = xSemaphoreGiveFromISR(s_pSemaphoreHandle, &ubHigherPriorityTaskWoken);
+	if (pdTRUE == ubRet && pdTRUE == ubHigherPriorityTaskWoken) {
+		portYIELD_FROM_ISR();
+	}
 }
 
 
