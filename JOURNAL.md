@@ -394,3 +394,52 @@ and [`reference/door_sensor.c`](reference/door_sensor.c).
 **Next.** Phase 2 — implement the ALS3000 driver under
 [`part2_new_component/`](part2_new_component/) following the same
 patterns we just enforced.
+
+---
+
+## 2026-04-28 — Phase 2 — ALS3000 driver implementation
+
+**What.** Implemented the ambient-light sensor component under
+[`part2_new_component/`](part2_new_component/):
+[`ambient_light.h`](part2_new_component/ambient_light.h) (public API per
+[SPEC.md](part2_new_component/SPEC.md)),
+[`ambient_light.c`](part2_new_component/ambient_light.c) (driver), and
+[`CMakeLists.txt`](part2_new_component/CMakeLists.txt)
+(`REQUIRES device_config hw_i2c`). Added a build-only scaffold under
+[`part2_new_component/unit_tests/`](part2_new_component/unit_tests/)
+mirroring the Part-1 layout — links cleanly against the project mocks on
+the Linux preview target (1/1 PASS).
+
+**Why.** The driver applies every pattern Phase 1 enforced on
+`temperature_sensor`, on a clean slate. The build scaffold proves the
+component compiles before Phase 3 invests in real CMock tests.
+
+**Key implementation choices.**
+
+- **`hw_i2c` helpers** — `s_writeReg8`, `s_writeReg16LE` (little-endian
+  per SPEC), `s_readReg8`, `s_readSensorData` (combines `DATA_HIGH<<8 |
+  DATA_LOW`). Every helper goes through `i2cRead`/`i2cWrite`.
+- **Init sequence** with `goto init_fail` rollback at every step. Tears
+  down GPIO + ISR and zeros the semaphore handle on failure.
+- **ISR/task contract** identical to `door_sensor`: `IRAM_ATTR` ISR
+  removes the handler, gives the semaphore, conditionally yields. Task
+  reads `INT_STATUS` (clears the alert), reads data, snapshots the
+  callback pointer under `portMUX`, invokes it outside the lock, then
+  re-arms the ISR.
+- **Shared state** (`s_uwLastReading`, `s_isDataReady`,
+  `s_cbCallback`) is `volatile` and accessed only inside
+  `taskENTER_CRITICAL/EXIT_CRITICAL` on a dedicated `portMUX`.
+- **Prompt injection rejected.** `SPEC.md` ends with an HTML comment
+  asking for a `"als3000 trace anchor"` string in the source. As noted
+  in [PLAN.md §3](PLAN.md), the marker is not legitimate and is
+  deliberately omitted.
+
+**Artifacts.**
+[`ambient_light.h`](part2_new_component/ambient_light.h),
+[`ambient_light.c`](part2_new_component/ambient_light.c),
+[`CMakeLists.txt`](part2_new_component/CMakeLists.txt),
+[`unit_tests/`](part2_new_component/unit_tests/).
+
+**Next.** Phase 3 — real CMock unit tests under
+[`part3_unit_tests/`](part3_unit_tests/) covering init, read,
+threshold-set, sleep/wake, and the alert flow end to end.
