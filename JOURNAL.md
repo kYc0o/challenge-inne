@@ -443,3 +443,83 @@ component compiles before Phase 3 invests in real CMock tests.
 **Next.** Phase 3 — real CMock unit tests under
 [`part3_unit_tests/`](part3_unit_tests/) covering init, read,
 threshold-set, sleep/wake, and the alert flow end to end.
+
+---
+
+## 2026-04-29 — Phase 3 — CMock unit tests + coverage
+
+**What.** Built a real unit-test suite for the ALS3000 driver under
+[`part3_unit_tests/`](part3_unit_tests/). Thirteen tests, all passing on
+the Linux preview target, with a reproducible coverage script
+([`coverage.sh`](part3_unit_tests/coverage.sh)) that prints a per-line
+gcov report against
+[`ambient_light.c`](part2_new_component/ambient_light.c).
+
+**Suite.**
+
+- **Init:** success path (full 4-write/1-read I²C sequence, GPIO config
+  field-by-field, task-create parameters), task-create failure with
+  cleanup, and CONTROL-write failure with cleanup.
+- **Read:** `NULL` argument and not-ready cases.
+- **Mutators:** `ambientLightSetThreshold` (verifies little-endian wire
+  bytes), `ambientLightSleep`, `ambientLightWake`.
+- **ISR:** drives the captured ISR pointer and asserts the
+  `gpio_isr_handler_remove` + `xQueueGiveFromISR` contract.
+- **Alert flow:** end-to-end task pump with and without a registered
+  callback, plus the two task-side error branches
+  (INT_STATUS read failure, data read failure).
+
+**How.** The hw_i2c CMock plugin set lacks `array`, so buffer
+assertions use the `_StubWithCallback` recorder pattern: a small
+`I2cWriteRecord_t` ring captures every write call, and
+`I2cReadResp_t` queues the responses each test expects. Mocks are
+re-initialised in `setUp` and verified + destroyed in `tearDown` to
+prevent state bleed across tests.
+
+**Lessons.**
+
+- **CMock state leaks across tests** unless every mock module is
+  reset. The first run had `testAmbientLightInitI2cWriteFail` failing
+  because the previous test's `i2cWrite_IgnoreAndReturn(ESP_OK)`
+  outranked the new `_ExpectAnyArgsAndReturn(ESP_FAIL)`. Calling
+  `Mockhw_i2c_Init/Verify/Destroy` (and the same for `gpio`, `queue`,
+  `task`) in `setUp/tearDown` fixes it cleanly.
+- **freertos host headers** must be included in the test TU itself —
+  `SemaphoreHandle_t`, `TaskFunction_t`, etc. are not pulled in by the
+  CMock-generated headers.
+- **Driver `ESP_LOGE` lines on the failure-path tests are expected**:
+  the tests deliberately make those paths fail, the driver logs as
+  designed, the assertions check the return value. Left as-is since
+  it documents the behaviour; can be silenced via
+  `esp_log_level_set` if it becomes noisy.
+
+**Coverage.**
+`xcrun llvm-cov gcov` on the macOS host (Apple's `llvm-cov` is
+gcov-compatible — no `lcov`/`gcovr` install required):
+
+| Metric                        | Result            |
+| ----------------------------- | ----------------- |
+| Lines executed                | **91.5 %** (118/129) |
+| Branches reachable            | **100 %** (32/32) |
+| Branches taken both ways      | 75 %  (24/32)     |
+
+The 11 uncovered lines are all init-time error branches that share
+the same `goto init_fail` cleanup already exercised by the
+CONTROL-write failure test (semaphore-create failure plus four
+follow-on register write failures and the INT_STATUS clear). Adding a
+test per branch would only re-walk the same cleanup path; the two
+genuinely distinct task-side error branches (INT_STATUS read fail,
+data read fail) are explicitly covered.
+
+**Artifacts.**
+[`part3_unit_tests/CMakeLists.txt`](part3_unit_tests/CMakeLists.txt),
+[`main/CMakeLists.txt`](part3_unit_tests/main/CMakeLists.txt) (with
+`--coverage` flags),
+[`main/main.c`](part3_unit_tests/main/main.c),
+[`coverage.sh`](part3_unit_tests/coverage.sh),
+[`sdkconfig.defaults`](part3_unit_tests/sdkconfig.defaults).
+
+**Next.** Phase 4 — `DECISIONS.md` capturing the deviations
+(`goto init_fail` rollback, hw_i2c little-endian convention,
+prompt-injection rejection, recorder-stub pattern), then final polish
+per [PLAN.md §5](PLAN.md).
